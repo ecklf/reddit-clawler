@@ -81,56 +81,22 @@ Crawls posts for search term `olympics` from the `top` category, filtered by `ho
 
 ### Archive lookups
 
-Use `--sources` to select Reddit, Arctic Shift, or a comma-separated
-combination. The default remains `reddit`. Archives require `--category new`
-and return archived submissions newest first, independently of Reddit cookies.
+Add Arctic Shift with `--sources reddit,arctic-shift`, or use `--sources arctic-shift`
+for archive-only crawling. Archives require `--category new` and no Reddit cookies.
 
 ```sh
-# Supplement Reddit with Arctic Shift (duplicate post IDs are downloaded once)
+# Supplement Reddit with archived posts
 ./reddit_clawler user spez --category new --sources reddit,arctic-shift
 
-# Archive-only lookups also work for deleted/suspended accounts or blocked Reddit access
-./reddit_clawler user spez --category new --sources arctic-shift
-./reddit_clawler subreddit redpandas --category new --sources arctic-shift
-
-# Arctic Shift requires a subreddit for keyword searches
+# Archive keyword searches require a subreddit
 ./reddit_clawler search olympics --category new --sources arctic-shift \
   --archive-subreddit sports
 ```
 
-`--limit` applies **only to Reddit listing pages**, never archive requests.
-Use `--external-limit N` to cap listing pages **per archive source** (up to 100
-posts per page). For example, `--limit 1 --external-limit 1` fetches at most one
-listing page per Reddit feed and one page from each selected archive. Retries do
-not consume extra pages. `--external-limit 0` skips archive requests; omitting it
-leaves archives unlimited.
-
-Archives paginate until exhausted or the external limit is reached, with a pause
-between pages and bounded retries for transient failures/rate limits. If Reddit
-fails and an archive is selected and enabled, the crawler warns and continues
-with the archives, including for not-found/suspended users and blocked Reddit
-access. Archive failures still fail the crawl rather than silently accepting
-incomplete archive results. Reddit-only crawls (or `--external-limit 0`) still
-report Reddit failures normally. Archive fallback bypasses cached
-deleted/suspended flags but does not change account status based solely on
-archived posts, even when `reddit` was among the selected sources.
-
-Archive coverage and media availability are not guaranteed. Text posts are not
-downloaded, and archived metadata cannot restore media that its host has deleted.
-Pagination overlaps boundary timestamps and deduplicates IDs; if a full boundary
-second cannot be paginated safely, the crawl reports an error instead of silently
-skipping posts. When sources overlap, Reddit metadata takes precedence, followed
-by Arctic Shift. `--mock` bypasses all network lookups.
-
-If a limited archive lookup works but an unlimited one fails, the limit may be
-stopping before a later-page failure. HTTP errors report the failing page number
-and, when supplied, the archive's JSON error message. `--verbose --skip` can help
-diagnose pagination without downloading media. A page limit does not change the
-API's per-page request size or bypass rate limits.
-
-Arctic Shift's 422 database timeouts retry the same page up to three times with
-5/10/20-second backoff; other 422 errors are not retried. Archive pages are paced
-two seconds apart. Enable `--verbose` to see timeout retries.
+`--external-limit N` caps archive pages (100 posts each, unlimited by default, 0 to
+skip). `--limit` only caps Reddit pages. Duplicate posts are downloaded once.
+Archives can bypass unavailable accounts but cannot restore deleted media.
+See [development.md](development.md) for pagination and retry details.
 
 ## Features
 
@@ -149,12 +115,6 @@ This file keeps track of the posts you have already downloaded and skips downloa
 ### File format
 
 By default it will prefer `mp4` over `gif`, if available.
-
-## Planned
-
-- [ ] Providing custom filename scheme
-- [ ] Configuration for conversion to other/small formats (`avif`/`webp`/`webm`)
-- [ ] Remove duplicated
 
 ## Development
 

@@ -70,6 +70,8 @@ pub enum RedgifsQuality {
 
 #[derive(Error, Debug)]
 pub enum RedgifsClientError {
+    #[error("Media not found")]
+    MediaNotFound,
     #[error("HTTP error: {0}")]
     Http(#[from] wreq::Error),
     #[error("JSON deserialization error: {0}")]
@@ -129,12 +131,19 @@ pub async fn download_redgifs_media(
         _ => return Err(RedgifsClientError::ExtractionFailed),
     };
 
-    let res: RedgifsGifResponse = client
+    let response = client
         .get(format!("https://api.redgifs.com/v2/gifs/{}", post_id))
         .header("Authorization", format!("Bearer {}", token))
         .send_with_retry()
         .await
-        .map_err(RedgifsClientError::Http)?
+        .map_err(RedgifsClientError::Http)?;
+    if matches!(
+        response.status(),
+        wreq::StatusCode::NOT_FOUND | wreq::StatusCode::GONE
+    ) {
+        return Err(RedgifsClientError::MediaNotFound);
+    }
+    let res: RedgifsGifResponse = response
         .error_for_status()?
         .json()
         .await

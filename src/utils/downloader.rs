@@ -1,6 +1,6 @@
 use super::state::SharedState;
 use crate::{
-    clients::{download_redgifs_media, RedgifsQuality},
+    clients::{download_redgifs_media, RedgifsClientError, RedgifsQuality},
     http::{RequestBuilderExt, MEDIA_ACCEPT},
     reddit_parser::{RedditCrawlerPost, RedditMediaProviderType},
 };
@@ -123,9 +123,11 @@ pub async fn download_crawler_post(
             ProviderHandlerReturned::ThirdPartyResponse(file_path.clone())
         }
         RedditMediaProviderType::RedgifsImage | RedditMediaProviderType::RedgifsVideo => {
-            ProviderHandlerReturned::HttpResponse(Box::new(
-                download_redgifs_media(client, shared_state, url, RedgifsQuality::HD).await?,
-            ))
+            match download_redgifs_media(client, shared_state, url, RedgifsQuality::HD).await {
+                Ok(response) => ProviderHandlerReturned::HttpResponse(Box::new(response)),
+                Err(RedgifsClientError::MediaNotFound) => ProviderHandlerReturned::NotFound,
+                Err(error) => return Err(error.into()),
+            }
         }
         RedditMediaProviderType::YoutubeVideo => {
             let mut child = Command::new("yt-dlp")
@@ -154,7 +156,9 @@ pub async fn download_crawler_post(
                 Some(value) => match value.to_str() {
                     Ok(s) => {
                         // Imgur returns "text/html" when the post has been deleted
-                        if s == "text/html" {
+                        if response.status().is_success()
+                            && s.split(';').next().unwrap_or("").trim() == "text/html"
+                        {
                             ProviderHandlerReturned::NotFound
                         } else {
                             ProviderHandlerReturned::HttpResponse(Box::new(response))
@@ -173,6 +177,12 @@ pub async fn download_crawler_post(
 
     match response {
         ProviderHandlerReturned::HttpResponse(response) => {
+            if matches!(
+                response.status(),
+                wreq::StatusCode::NOT_FOUND | wreq::StatusCode::GONE
+            ) {
+                return Ok(DownloadPostResult::ReceivedNotFound);
+            }
             let response = response.error_for_status()?;
             ensure!(
                 response.status().is_success(),

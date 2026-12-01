@@ -49,11 +49,19 @@ impl RequestBuilderExt for RequestBuilder {
         for attempt in 0..MAX_RETRIES {
             let delay = match &result {
                 Ok(response) if retryable_status(response.status()) => {
-                    let server_delay = response
+                    let retry_delay = response
                         .headers()
                         .get(RETRY_AFTER)
                         .and_then(|value| value.to_str().ok())
                         .and_then(|value| retry_after(value, SystemTime::now()));
+                    // Arctic Shift reports seconds until reset separately from Retry-After.
+                    let archive_delay = response
+                        .headers()
+                        .get("x-ratelimit-reset")
+                        .and_then(|value| value.to_str().ok())
+                        .and_then(|value| value.parse::<u64>().ok())
+                        .map(Duration::from_secs);
+                    let server_delay = retry_delay.into_iter().chain(archive_delay).max();
                     let delay = server_delay.unwrap_or_default().max(backoff(attempt));
                     // Return the response rather than retrying earlier than the server allows.
                     if delay > MAX_RETRY_DELAY {
@@ -103,7 +111,7 @@ fn backoff(attempt: u32) -> Duration {
     Duration::from_millis(base_ms + rand::thread_rng().gen_range(0..=base_ms / 2))
 }
 
-fn retry_after(value: &str, now: SystemTime) -> Option<Duration> {
+pub(crate) fn retry_after(value: &str, now: SystemTime) -> Option<Duration> {
     let value = value.trim();
     if let Ok(seconds) = value.parse::<u64>() {
         return Some(Duration::from_secs(seconds));

@@ -17,6 +17,8 @@ mod graphql;
 
 #[derive(Error, Debug)]
 pub enum RedditProviderError {
+    #[error("Archive lookup failed: {0}")]
+    Archive(String),
     #[error("HTTP error: {0}")]
     Http(#[from] wreq::Error),
     #[error("JSON deserialization error: {0}")]
@@ -39,6 +41,8 @@ pub enum RedditProviderError {
     UnexpectedHtml,
     #[error("Reddit GraphQL error: {0}")]
     GraphQl(&'static str),
+    #[error("Reddit GraphQL returned an unsupported profile state: {0}. The account has not been marked deleted or suspended; use archive-only --sources arctic-shift to skip Reddit")]
+    GraphQlProfileState(String),
     #[error("Reddit token renewal failed (imported token: {imported}; HEAD: {head_status}; proxy: {proxy_status}/{content}; token_v2 Set-Cookie: {token_set}; stored token: {stored}). No usable bearer token is available. If the export lacks a fresh token_v2, export it from the logged-in browser along with reddit_session; session-only renewal was not successful")]
     TokenRefresh {
         imported: &'static str,
@@ -296,7 +300,7 @@ impl RedditClient {
             .map_err(RedditProviderError::Http)
     }
 
-    pub async fn get_user_submissions(
+    pub(super) async fn get_user_reddit_submissions(
         &self,
         client: &wreq::Client,
         shared_state: &Arc<Mutex<SharedState>>,
@@ -431,7 +435,7 @@ impl RedditClient {
         }
     }
 
-    pub async fn get_subreddit_submissions(
+    pub(super) async fn get_subreddit_reddit_submissions(
         &self,
         client: &wreq::Client,
         shared_state: &Arc<Mutex<SharedState>>,
@@ -492,7 +496,7 @@ impl RedditClient {
                 .map_err(RedditProviderError::Http)?;
 
             // Skip filtering in update mode to get all posts for cache refresh
-            if !options.update {
+            if !options.update && !options.force {
                 let file_cache = &shared_state.lock().await.file_cache;
 
                 // Filter out posts only if ALL items for that post ID are successfully downloaded.
@@ -565,7 +569,7 @@ impl RedditClient {
         url.into()
     }
 
-    pub async fn get_search_submissions(
+    pub(super) async fn get_search_reddit_submissions(
         &self,
         client: &wreq::Client,
         shared_state: &Arc<Mutex<SharedState>>,
@@ -646,7 +650,7 @@ impl RedditClient {
                 .map_err(RedditProviderError::Http)?;
 
             // Skip filtering in update mode to get all posts for cache refresh
-            if !options.update {
+            if !options.update && !options.force {
                 let file_cache = &shared_state.lock().await.file_cache;
 
                 // Filter out posts only if ALL items for that post ID are successfully downloaded.

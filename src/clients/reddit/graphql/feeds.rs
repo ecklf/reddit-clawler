@@ -200,7 +200,22 @@ fn check_profile(data: &Value) -> Result<()> {
         Some("DeletedRedditor") => Err(RedditProviderError::NotFound),
         Some("SuspendedRedditor" | "BannedRedditor") => Err(RedditProviderError::Suspended),
         // Unknown access/schema states must not permanently cache suspension.
-        Some(_) => Err(RedditProviderError::GraphQl("unrecognized profile state")),
+        Some(name) => {
+            // Report only the schema type, never the profile response or credentials.
+            let safe_name = if name.len() <= 128
+                && !name.is_empty()
+                && name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+            {
+                name
+            } else {
+                "[invalid __typename]"
+            };
+            Err(RedditProviderError::GraphQlProfileState(
+                safe_name.to_owned(),
+            ))
+        }
         None => Err(RedditProviderError::GraphQl("profile has no __typename")),
     }
 }
@@ -641,10 +656,17 @@ mod tests {
         ));
         assert!(check_profile(&json!({})).is_err());
         assert!(check_profile(&json!({"redditorInfoByName": {}})).is_err());
-        assert!(matches!(
-            check_profile(&json!({"redditorInfoByName": {"__typename": "FutureAccessGate"}})),
-            Err(RedditProviderError::GraphQl(_))
-        ));
+        let error =
+            check_profile(&json!({"redditorInfoByName": {"__typename": "FutureAccessGate"}}))
+                .unwrap_err();
+        assert!(
+            matches!(&error, RedditProviderError::GraphQlProfileState(name) if name == "FutureAccessGate")
+        );
+        assert!(error.to_string().contains("FutureAccessGate"));
+        let error = check_profile(&json!({"redditorInfoByName": {"__typename": "bad\nresponse"}, "secret": "not-for-logs"})).unwrap_err();
+        assert!(error.to_string().contains("[invalid __typename]"));
+        assert!(!error.to_string().contains("bad\nresponse"));
+        assert!(!error.to_string().contains("not-for-logs"));
     }
 
     #[test]

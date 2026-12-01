@@ -143,21 +143,16 @@ pub async fn handle_search_command(
 
         for post in &posts {
             // Find if this post exists in cache (matching by id, index, and media_id)
-            if let Some(cached_item) = ss
-                .file_cache
-                .files
-                .iter_mut()
-                .find(|f| {
-                    let id_matches = f.id == post.id;
-                    let index_matches = f.index == post.index;
-                    let media_id_matches = match (&post.media_id, &f.media_id) {
-                        (Some(p_mid), Some(f_mid)) => p_mid == f_mid,
-                        (None, None) => true,
-                        _ => false,
-                    };
-                    id_matches && index_matches && media_id_matches
-                })
-            {
+            if let Some(cached_item) = ss.file_cache.files.iter_mut().find(|f| {
+                let id_matches = f.id == post.id;
+                let index_matches = f.index == post.index;
+                let media_id_matches = match (&post.media_id, &f.media_id) {
+                    (Some(p_mid), Some(f_mid)) => p_mid == f_mid,
+                    (None, None) => true,
+                    _ => false,
+                };
+                id_matches && index_matches && media_id_matches
+            }) {
                 // Update existing cache entry with fresh metadata
                 cached_item.is_gallery = post.is_gallery;
                 cached_item.media_id = post.media_id.clone();
@@ -176,6 +171,7 @@ pub async fn handle_search_command(
                     subreddit: post.subreddit.clone(),
                     url: post.url.clone(),
                     success: false,
+                    not_found_url: None,
                     index: post.index,
                     is_gallery: post.is_gallery,
                     media_id: post.media_id.clone(),
@@ -209,7 +205,10 @@ pub async fn handle_search_command(
         }
 
         if options.verbose && backfilled_count > 0 {
-            println!("Backfilled is_gallery for {} older entries", backfilled_count);
+            println!(
+                "Backfilled is_gallery for {} older entries",
+                backfilled_count
+            );
         }
 
         if let Some(file_cache_path) = &ss.file_cache_path {
@@ -229,21 +228,20 @@ pub async fn handle_search_command(
         posts_to_download = posts_to_download
             .into_iter()
             .filter(|p| {
-                // Try to find the successfully downloaded post in the cache
-                let found = ss
-                    .file_cache
-                    .files
-                    .iter()
-                    .any(|f| {
-                        let id_matches = p.id == f.id;
-                        let index_matches = p.index == f.index;
-                        let media_id_matches = match (&p.media_id, &f.media_id) {
-                            (Some(p_mid), Some(f_mid)) => p_mid == f_mid,
-                            (None, None) => true,
-                            _ => false, // One has media_id, other doesn't - not a match
-                        };
-                        id_matches && index_matches && media_id_matches && f.success
-                    });
+                // Skip successful downloads and confirmed missing URLs.
+                let found = ss.file_cache.files.iter().any(|f| {
+                    let id_matches = p.id == f.id;
+                    let index_matches = p.index == f.index;
+                    let media_id_matches = match (&p.media_id, &f.media_id) {
+                        (Some(p_mid), Some(f_mid)) => p_mid == f_mid,
+                        (None, None) => true,
+                        _ => false, // One has media_id, other doesn't - not a match
+                    };
+                    id_matches
+                        && index_matches
+                        && media_id_matches
+                        && f.skip_download(&p.url, options.force)
+                });
                 !found
             })
             .collect::<Vec<_>>();
@@ -313,6 +311,7 @@ pub async fn handle_search_command(
                                     subreddit: post.subreddit.clone(),
                                     url: post.url.clone(),
                                     success: true,
+                                    not_found_url: None,
                                     index: post.index,
                                     is_gallery: post.is_gallery,
                                     media_id: post.media_id.clone(),
@@ -336,6 +335,7 @@ pub async fn handle_search_command(
                                     subreddit: post.subreddit.clone(),
                                     url: post.url.clone(),
                                     success: false,
+                                    not_found_url: Some(post.url.clone()),
                                     index: post.index,
                                     is_gallery: post.is_gallery,
                                     media_id: post.media_id.clone(),

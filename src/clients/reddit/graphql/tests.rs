@@ -774,6 +774,9 @@ fn command(limit: Option<u32>) -> CliRedditCommand {
         category: RedditCategoryFilter::New,
         timeframe: RedditTimeframeFilter::All,
         options: CliSharedOptions {
+            external_limit: None,
+            sources: vec![crate::cli::LookupSource::Reddit],
+            archive_subreddit: None,
             concurrency: 1,
             mock: None,
             output: String::new(),

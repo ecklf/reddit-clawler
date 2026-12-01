@@ -10,6 +10,30 @@ feed page sizes (search requests 25 posts); each feed page may require another
 request to fetch full post details. User crawls also perform a supplemental
 author search with its own page limit. Legacy JSON pages request up to 100 posts.
 
+`--limit` never caps Arctic Shift requests. `--external-limit` caps
+Arctic Shift listing pages, defaults to unlimited, and accepts
+0 to skip archive requests. Transport retries do not consume additional pages.
+Archive searches use
+100-post pages and descending `created_utc`, overlapping the oldest second to
+avoid dropping timestamp ties. Sources run sequentially with two-second pauses
+between archive pages. Arctic Shift's `X-RateLimit-Reset` delay is honored alongside
+`Retry-After`, subject to the transport's two-minute maximum wait. Any selected
+archive source failure aborts the lookup without caching the resource as deleted.
+When enabled archives are selected, a Reddit failure warns and falls back to
+archives. Only an actual successful Reddit lookup can mark the resource active;
+archive-only/fallback success preserves its existing status. With no enabled
+archive fallback, Reddit errors retain their normal handling.
+
+Arctic Shift also reports database timeouts as HTTP 422 with `Timeout` or
+`Query timed out` messages. These retry the same page up to three times, waiting
+5, 10, then 20 seconds (or longer if `Retry-After` requests it, capped at two
+minutes). Other 422 responses fail immediately. These retries do not consume
+`--external-limit` pages; `--verbose` reports each retry.
+
+Archive endpoint: [Arctic Shift](https://github.com/ArthurHeitmann/arctic_shift/blob/master/api/README.md)
+`/api/posts/search`. Only submissions are
+looked up; comment history is outside the media crawler's scope.
+
 ## HTTP transport
 
 Requests use a Safari iOS browser profile through `wreq`, keeping the TLS handshake,

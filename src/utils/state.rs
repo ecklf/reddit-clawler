@@ -99,7 +99,7 @@ pub struct FileCacheLatest {
 
 impl FileCacheLatest {
     /// Upsert a cache item by id + index + media_id.
-    /// If an existing item matches, it updates the item (keeping success=false if the new one is false).
+    /// If an existing item matches, replace its metadata and download outcome.
     /// If no match is found, it pushes a new item.
     pub fn upsert_item(&mut self, item: FileCacheItemLatest) {
         // Find existing item by id + index + media_id
@@ -124,6 +124,7 @@ impl FileCacheLatest {
                     existing_item.success = item.success;
                 }
                 existing_item.title = item.title;
+                existing_item.not_found_url = item.not_found_url;
                 existing_item.url = item.url;
                 existing_item.created_utc = item.created_utc;
                 existing_item.subreddit = item.subreddit;
@@ -147,11 +148,20 @@ pub struct FileCacheItemLatest {
     pub subreddit: String,
     pub url: String,
     pub success: bool,
+    /// The exact URL confirmed missing; changed URLs remain retryable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_found_url: Option<String>,
     pub index: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_gallery: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub media_id: Option<String>,
+}
+
+impl FileCacheItemLatest {
+    pub fn skip_download(&self, url: &str, force: bool) -> bool {
+        !force && (self.success || self.not_found_url.as_deref() == Some(url))
+    }
 }
 
 // V3 - camelCase with is_gallery
@@ -295,6 +305,7 @@ pub fn get_cache_from_serde_value(mut value: Value) -> Result<FileCacheLatest, F
                         subreddit: item.subreddit,
                         url: item.url,
                         success: item.success,
+                        not_found_url: None,
                         index: item.index,
                         is_gallery: item.is_gallery,
                         media_id: None,
@@ -328,6 +339,8 @@ impl Default for DownloadStats {
 }
 
 pub struct SharedState {
+    /// Whether the current lookup actually succeeded against Reddit, not just archives.
+    pub reddit_lookup_succeeded: bool,
     /// The in-memory browser session jar, shared with the HTTP transport.
     pub reddit_cookie_jar: Option<std::sync::Arc<wreq::cookie::Jar>>,
     pub redgifs_token: Option<String>,
@@ -338,6 +351,7 @@ pub struct SharedState {
 impl Default for SharedState {
     fn default() -> Self {
         Self {
+            reddit_lookup_succeeded: false,
             reddit_cookie_jar: None,
             redgifs_token: None,
             file_cache_path: None,
@@ -357,9 +371,45 @@ impl Default for SharedState {
 
 #[cfg(test)]
 mod tests {
-    use super::FileCacheLatest;
+    use super::{FileCacheItemLatest, FileCacheLatest};
     use chrono::{TimeZone, Utc};
     use std::str::FromStr;
+
+    #[test]
+    fn missing_urls_are_persisted_and_skipped_unless_changed_or_forced() {
+        let item = FileCacheItemLatest {
+            url: "https://example.com/dead.jpg".into(),
+            not_found_url: Some("https://example.com/dead.jpg".into()),
+            ..Default::default()
+        };
+        let mut cache = FileCacheLatest::default();
+        cache.upsert_item(item.clone());
+        let encoded = serde_json::to_string(&cache).unwrap();
+        let mut cache = FileCacheLatest::from_str(&encoded).unwrap();
+        let cached = &cache.files[0];
+        assert!(!cached.success);
+        assert!(cached.skip_download(&item.url, false));
+        assert!(!cached.skip_download(&item.url, true));
+        assert!(!cached.skip_download("https://example.com/recovered.jpg", false));
+
+        cache.upsert_item(FileCacheItemLatest {
+            success: true,
+            not_found_url: None,
+            ..item
+        });
+        assert_eq!(cache.files.len(), 1);
+        assert!(cache.files[0].success);
+        assert!(cache.files[0].not_found_url.is_none());
+    }
+
+    #[test]
+    fn old_failed_entries_remain_retryable() {
+        let item = FileCacheItemLatest::default();
+        let mut json = serde_json::to_value(item).unwrap();
+        json.as_object_mut().unwrap().remove("not_found_url");
+        let item: FileCacheItemLatest = serde_json::from_value(json).unwrap();
+        assert!(!item.skip_download("https://example.com/image.jpg", false));
+    }
 
     #[test]
     fn old_cache_without_success_timestamp_still_deserializes() {

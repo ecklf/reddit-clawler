@@ -4,6 +4,8 @@ use std::fmt;
 
 #[derive(Debug)]
 pub struct CliSharedOptions {
+    pub sources: Vec<LookupSource>,
+    pub archive_subreddit: Option<String>,
     pub concurrency: u16,
     pub mock: Option<String>,
     pub output: String,
@@ -11,8 +13,29 @@ pub struct CliSharedOptions {
     pub skip: bool,
     pub verbose: bool,
     pub limit: Option<u32>,
+    pub external_limit: Option<u32>,
     pub force: bool,
     pub update: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum LookupSource {
+    Reddit,
+    ArcticShift,
+}
+
+#[cfg(test)]
+mod source_tests {
+    use super::*;
+
+    #[test]
+    fn lookup_sources_are_reddit_and_arctic_shift_only() {
+        let names: Vec<_> = LookupSource::value_variants()
+            .iter()
+            .map(|source| source.to_possible_value().unwrap().get_name().to_owned())
+            .collect();
+        assert_eq!(names, ["reddit", "arctic-shift"]);
+    }
 }
 
 #[derive(Debug)]
@@ -78,6 +101,15 @@ impl fmt::Display for RedditTimeframeFilter {
 
 pub fn run() -> CliCommand {
     let shared_args = &[
+        Arg::new("sources")
+            .long("sources")
+            .help("Post lookup sources (comma-separated); archives use newest-first order")
+            .value_delimiter(',')
+            .value_parser(EnumValueParser::<LookupSource>::new())
+            .default_value("reddit"),
+        Arg::new("archive-subreddit")
+            .long("archive-subreddit")
+            .help("Restrict archive keyword searches to this subreddit (required by Arctic Shift)"),
         Arg::new("verbose")
             .short('v')
             .long("verbose")
@@ -106,10 +138,16 @@ pub fn run() -> CliCommand {
         Arg::new("limit")
             .short('l')
             .long("limit")
-            .long_help("Limit of fetch requests")
+            .long_help("Limit Reddit listing pages per feed; use --external-limit for archives")
             .value_name("limit")
             .value_parser(clap::value_parser!(u32))
             .action(clap::ArgAction::Set),
+        Arg::new("external-limit")
+            .long("external-limit")
+            .long_help("Limit Arctic Shift listing pages; omitted means unlimited, 0 skips archive requests. Retries do not count as extra pages")
+            .value_name("PAGES")
+            .value_parser(clap::value_parser!(u32))
+            .action(ArgAction::Set),
         Arg::new("force")
             .short('f')
             .long("force")
@@ -234,6 +272,13 @@ pub fn run() -> CliCommand {
         let update = m.get_one::<bool>("update").unwrap().to_owned();
 
         CliSharedOptions {
+            external_limit: m.get_one::<u32>("external-limit").copied(),
+            sources: m
+                .get_many::<LookupSource>("sources")
+                .unwrap()
+                .copied()
+                .collect(),
+            archive_subreddit: m.get_one::<String>("archive-subreddit").cloned(),
             concurrency,
             mock,
             output,

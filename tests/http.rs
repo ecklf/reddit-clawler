@@ -107,6 +107,11 @@ async fn returns_forbidden_and_long_retry_after_without_retrying() {
             "Retry-After: 121\r\n",
             StatusCode::TOO_MANY_REQUESTS,
         ),
+        (
+            "429 Too Many Requests",
+            "X-RateLimit-Reset: 121\r\n",
+            StatusCode::TOO_MANY_REQUESTS,
+        ),
     ] {
         let (url, server) = serve(vec![response(status, headers, b"blocked")]).await;
         let client = build_client(Arc::new(Jar::default())).unwrap();
@@ -258,6 +263,59 @@ async fn rejects_html_media_viewer_after_redirect_without_writing_a_file() {
 }
 
 #[tokio::test]
+async fn imgur_forbidden_html_is_not_cached_as_missing() {
+    let (url, server) = serve(vec![response(
+        "403 Forbidden",
+        "Content-Type: text/html\r\n",
+        b"blocked",
+    )])
+    .await;
+    let folder = DownloadFolder::new();
+    let client = build_client(Arc::new(Jar::default())).unwrap();
+    let state = Arc::new(Mutex::new(SharedState::default()));
+    assert!(download_crawler_post(
+        &client,
+        &state,
+        folder.0.to_str().unwrap(),
+        &image_post(url, RedditMediaProviderType::ImgurImage),
+    )
+    .await
+    .is_err());
+    assert_eq!(server.await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn explicit_missing_media_is_reported_without_writing_files() {
+    for provider in [
+        RedditMediaProviderType::RedditImage,
+        RedditMediaProviderType::ImgurImage,
+    ] {
+        for status in ["404 Not Found", "410 Gone"] {
+            let (url, server) = serve(vec![response(
+                status,
+                "Content-Type: text/html\r\n",
+                b"missing",
+            )])
+            .await;
+            let folder = DownloadFolder::new();
+            let client = build_client(Arc::new(Jar::default())).unwrap();
+            let state = Arc::new(Mutex::new(SharedState::default()));
+            let result = download_crawler_post(
+                &client,
+                &state,
+                folder.0.to_str().unwrap(),
+                &image_post(url, provider.clone()),
+            )
+            .await
+            .unwrap();
+            assert!(matches!(result, DownloadPostResult::ReceivedNotFound));
+            assert_eq!(fs::read_dir(&folder.0).unwrap().count(), 0);
+            assert_eq!(server.await.unwrap().len(), 1);
+        }
+    }
+}
+
+#[tokio::test]
 async fn rejects_unsuccessful_or_empty_media_without_overwriting_existing_files() {
     for (status, headers, body) in [
         (
@@ -288,14 +346,20 @@ async fn rejects_unsuccessful_or_empty_media_without_overwriting_existing_files(
 }
 
 #[tokio::test]
-async fn force_redownloads_successfully_cached_posts_for_all_commands() {
-    for command in ["user", "subreddit", "search"] {
-        let (url, server) = serve(vec![response(
+async fn force_retries_successful_and_missing_cached_posts_for_all_commands() {
+    for (command, missing) in ["user", "subreddit", "search"]
+        .into_iter()
+        .flat_map(|command| [false, true].map(|missing| (command, missing)))
+    {
+        let mut responses = vec![response(
             "200 OK",
             "Content-Type: image/webp\r\n",
             b"replacement image",
-        )])
-        .await;
+        )];
+        if missing {
+            responses.insert(0, response("404 Not Found", "", b"missing"));
+        }
+        let (url, server) = serve(responses).await;
         let folder = DownloadFolder::new();
         let output = folder.0.join(command).join("example");
         fs::create_dir_all(&output).unwrap();
@@ -315,7 +379,8 @@ async fn force_redownloads_successfully_cached_posts_for_all_commands() {
             title: post.title.clone(),
             subreddit: post.subreddit.clone(),
             url: post.url.clone(),
-            success: true,
+            success: !missing,
+            not_found_url: None,
             index: post.index,
             is_gallery: post.is_gallery,
             media_id: post.media_id.clone(),
@@ -334,12 +399,15 @@ async fn force_redownloads_successfully_cached_posts_for_all_commands() {
         ));
         fs::write(&image, b"").unwrap();
         let client = build_client(Arc::new(Jar::default())).unwrap();
-        for force in [false, true] {
+        for force in [false, false, true] {
             let cmd = CliRedditCommand {
                 resource: "example".into(),
                 category: RedditCategoryFilter::New,
                 timeframe: RedditTimeframeFilter::All,
                 options: CliSharedOptions {
+                    external_limit: None,
+                    sources: vec![cli::LookupSource::Reddit],
+                    archive_subreddit: None,
                     concurrency: 1,
                     mock: Some(mock.to_str().unwrap().into()),
                     output: folder.0.to_str().unwrap().into(),
@@ -374,8 +442,12 @@ async fn force_redownloads_successfully_cached_posts_for_all_commands() {
             );
             let state = state.lock().await;
             assert_eq!(state.file_cache.files.len(), 1);
-            assert!(state.file_cache.files[0].success);
+            assert_eq!(state.file_cache.files[0].success, !missing || force);
+            assert_eq!(
+                state.file_cache.files[0].not_found_url.is_some(),
+                missing && !force
+            );
         }
-        assert_eq!(server.await.unwrap().len(), 1);
+        assert_eq!(server.await.unwrap().len(), if missing { 2 } else { 1 });
     }
 }

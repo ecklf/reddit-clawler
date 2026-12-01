@@ -236,7 +236,7 @@ fn convert(post: &Value, deleted: bool) -> ConversionResult<RedditSubmittedChild
             let mp4 = sized_source(animated, &["mp4_source", "mp4_xxxlarge"])?;
             data.is_reddit_media_domain = true;
             data.preview = Some(Preview {
-                enabled: true,
+                enabled: Some(true),
                 images: vec![Image {
                     variants: Variants {
                         mp4: Some(Mp4 {
@@ -261,7 +261,7 @@ fn convert(post: &Value, deleted: bool) -> ConversionResult<RedditSubmittedChild
             data.url = still.url.clone();
             data.is_reddit_media_domain = true;
             data.preview = Some(Preview {
-                enabled: true,
+                enabled: Some(true),
                 images: vec![Image {
                     source: still,
                     ..Default::default()
@@ -327,8 +327,8 @@ fn convert_gallery(gallery: &Value, data: &mut RedditSubmittedChildData) -> Conv
                     id: Some(id.to_owned()),
                     s: Some(S {
                         u: Some(asset.url),
-                        x: asset.width,
-                        y: asset.height,
+                        x: Some(asset.width),
+                        y: Some(asset.height),
                         ..Default::default()
                     }),
                 },

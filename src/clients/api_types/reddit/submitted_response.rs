@@ -140,20 +140,20 @@ pub struct RedditVideo {
 #[serde(rename_all = "camelCase")]
 pub struct Oembed {
     #[serde(rename = "provider_url")]
-    pub provider_url: String,
-    pub version: String,
-    pub title: String,
+    pub provider_url: Option<String>,
+    pub version: Option<String>,
+    pub title: Option<String>,
     #[serde(rename = "type")]
     pub type_field: Option<String>,
     #[serde(rename = "thumbnail_width")]
     pub thumbnail_width: Option<i64>,
-    pub height: i64,
-    pub width: i64,
-    pub html: String,
+    pub height: Option<i64>,
+    pub width: Option<i64>,
+    pub html: Option<String>,
     #[serde(rename = "author_name")]
     pub author_name: Option<String>,
     #[serde(rename = "provider_name")]
-    pub provider_name: String,
+    pub provider_name: Option<String>,
     #[serde(rename = "thumbnail_url")]
     pub thumbnail_url: Option<String>,
     #[serde(rename = "thumbnail_height")]
@@ -190,7 +190,7 @@ pub struct Gildings {}
 #[serde(rename_all = "camelCase")]
 pub struct Preview {
     pub images: Vec<Image>,
-    pub enabled: bool,
+    pub enabled: Option<bool>,
     #[serde(rename = "reddit_video_preview")]
     pub reddit_video_preview: Option<RedditVideoPreview>,
 }
@@ -257,27 +257,8 @@ pub struct Mp4 {
     pub resolutions: Vec<Resolution>,
 }
 
-#[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RedditVideoPreview {
-    #[serde(rename = "bitrate_kbps")]
-    pub bitrate_kbps: Option<i64>,
-    #[serde(rename = "fallback_url")]
-    pub fallback_url: String,
-    pub height: i64,
-    pub width: i64,
-    #[serde(rename = "scrubber_media_url")]
-    pub scrubber_media_url: String,
-    #[serde(rename = "dash_url")]
-    pub dash_url: String,
-    pub duration: i64,
-    #[serde(rename = "hls_url")]
-    pub hls_url: String,
-    #[serde(rename = "is_gif")]
-    pub is_gif: bool,
-    #[serde(rename = "transcoding_status")]
-    pub transcoding_status: String,
-}
+// Archived previews can omit any of the optional native video metadata.
+pub type RedditVideoPreview = RedditVideo;
 
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -320,8 +301,8 @@ pub struct P {
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct S {
-    pub y: i64,
-    pub x: i64,
+    pub y: Option<i64>,
+    pub x: Option<i64>,
     pub u: Option<String>,
     pub gif: Option<String>,
     pub mp4: Option<String>,
